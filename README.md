@@ -1,42 +1,67 @@
 # SimpleServiceASMX
 
-Contoh sederhana layanan web SOAP (ASMX) berbasis ASP.NET (.NET Framework 4.7.2) untuk mengelola data perangkat (device). Proyek ini dibuat sebagai media belajar struktur layanan sederhana dengan pemisahan lapisan **Endpoint → Service → Repository → Model**.
+Contoh sederhana layanan web SOAP (ASMX) berbasis ASP.NET (.NET Framework 4.7.2) untuk mengelola data perangkat (device) dengan penyimpanan **PostgreSQL**. Proyek ini dibuat sebagai media belajar struktur layanan sederhana dengan pemisahan lapisan **Endpoint → Service → Repository → Model**.
 
 ## Deskripsi
 
-`SimpleServiceASMX` menyediakan dua operasi web service:
+`SimpleServiceASMX` menyediakan tiga operasi web service:
 
 | Method | Signature | Keterangan |
 |--------|-----------|------------|
-| `GetDevices` | `Devices[] GetDevices()` | Mengambil semua data perangkat. |
+| `GetDevices` | `Devices[] GetDevices()` | Mengambil semua data perangkat dari database. |
 | `GetDeviceById` | `Devices GetDeviceById(string id)` | Mengambil satu perangkat berdasarkan `id`. Mengembalikan `null` jika tidak ditemukan atau `id` kosong. |
+| `AddDevice` | `Devices AddDevice(Devices device)` | Menyimpan perangkat baru ke database. Mengembalikan data yang tersimpan, atau `null` jika ada field kosong atau `id` sudah ada (duplikat). |
 
-Data yang digunakan saat ini adalah **data dummy in-memory** (disimpan pada `List<Devices>` statis) sehingga perubahan data tidak dipersistensi. Setiap request selalu menerima data awal tersebut.
+Data disimpan di tabel PostgreSQL `devices`. Data awal (`DEV001`, `DEV002`) tersedia di `SimpleServiceASMX/db/init.sql`.
 
 ## Teknologi
 
 - ASP.NET Web Services (ASMX) — SOAP 1.1 / 1.2
 - .NET Framework 4.7.2
 - C#
+- PostgreSQL 12+ dan **Npgsql 4.1.12** (ADO.NET)
 - IIS Express (development)
-- NuGet: `Microsoft.CodeDom.Providers.DotNetCompilerPlatform` 2.0.1
+- NuGet: `Microsoft.CodeDom.Providers.DotNetCompilerPlatform` 2.0.1, `Npgsql` 4.1.12 beserta dependensinya (`System.Memory`, `System.Buffers`, `System.Text.Json`, dll.)
 
 ## Prasyarat
 
 - Windows dengan Visual Studio 2019/2022 (workload **ASP.NET and web development**), atau minimal **MSBuild** (dari Visual Studio Build Tools) + **IIS Express**
 - .NET Framework 4.7.2 Developer Pack
+- **PostgreSQL** berjalan (default `localhost:5432`) dan tersedia `psql` atau pgAdmin
 - Koneksi internet saat pertama kali melakukan restore NuGet (opsional, paket sudah tersedia di folder `packages`)
 
 ## Instalasi & Menjalankan
 
 1. Clone / salin repository ini.
-2. Restore paket NuGet bila folder `packages` belum lengkap:
+
+2. Siapkan database PostgreSQL. Buat database lalu jalankan skrip inisialisasi (dari folder root repo):
+
+   ```powershell
+   psql -U postgres -c "CREATE DATABASE simpleservice;"
+   psql -U postgres -d simpleservice -f SimpleServiceASMX\db\init.sql
+   ```
+
+   Skrip tersebut membuat tabel `devices` dan mengisi data awal (`ON CONFLICT (id) DO NOTHING`, aman dijalankan berulang).
+
+3. Sesuaikan connection string di `SimpleServiceASMX\Web.config` dengan kredensial PostgreSQL Anda:
+
+   ```xml
+   <connectionStrings>
+     <add name="DeviceDb"
+          connectionString="Host=localhost;Port=5432;Database=simpleservice;Username=postgres;Password=postgres"
+          providerName="Npgsql" />
+   </connectionStrings>
+   ```
+
+   > Jangan commit kredensial database yang asli ke repository.
+
+4. Restore paket NuGet bila folder `packages` belum lengkap:
 
    ```powershell
    nuget restore SimpleServiceASMX.sln
    ```
 
-3. Jalankan dengan salah satu opsi berikut.
+5. Jalankan dengan salah satu opsi berikut.
 
 ### Opsi A — Visual Studio
 
@@ -108,16 +133,26 @@ http://localhost:51313/SimpleServiceASMX.asmx?WSDL
 
 (Saat dijalankan lewat Visual Studio, gunakan `https://localhost:44356/SimpleServiceASMX.asmx?WSDL`.)
 
-### Pengujian via HTTP
+Cek juga data di database:
 
-Karena method hanya menerima parameter sederhana, ASMX dapat diuji langsung dari browser atau tool seperti Postman/SoapUI. Ganti host/port sesuai cara menjalankan (`44356` untuk Visual Studio, `51313` untuk IIS Express manual/VS Code):
+```powershell
+psql -U postgres -d simpleservice -c "SELECT * FROM devices ORDER BY id;"
+```
+
+### Pengujian
+
+Ganti host/port sesuai cara menjalankan (`44356` untuk Visual Studio dengan HTTPS, `51313` untuk IIS Express manual/VS Code dengan HTTP).
+
+#### HTTP GET (method berparameter primitif)
+
+`GetDevices` dan `GetDeviceById` bisa diuji langsung dari browser:
 
 ```text
 https://localhost:44356/SimpleServiceASMX.asmx/GetDevices
 https://localhost:44356/SimpleServiceASMX.asmx/GetDeviceById?id=DEV001
 ```
 
-Contoh request SOAP 1.1 ke `GetDeviceById`:
+#### SOAP 1.1 — `GetDeviceById`
 
 ```xml
 POST /SimpleServiceASMX.asmx HTTP/1.1
@@ -145,7 +180,82 @@ Contoh respons (potongan):
 </Devices>
 ```
 
-> Catatan: atribut XML (`id`, `type`) dan elemen XML (`name`, `protocol`, `status`) diatur lewat anotasi `[XmlAttribute]` dan `[XmlElement]` pada model `Devices`.
+#### SOAP 1.1 — `AddDevice`
+
+`AddDevice` memakai parameter objek `Devices`, sehingga **test form bawaan browser tidak tersedia** (hanya mendukung parameter primitif). Gunakan Postman/SoapUI (impor `?WSDL`) atau kirim SOAP request berikut:
+
+```xml
+POST /SimpleServiceASMX.asmx HTTP/1.1
+Host: localhost
+Content-Type: text/xml; charset=utf-8
+SOAPAction: "http://tempuri.org/AddDevice"
+
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <AddDevice xmlns="http://tempuri.org/">
+      <device id="ID-UNIK" type="tipe-device">
+        <name>Nama Device</name>
+        <protocol>MQTT</protocol>
+        <status>active</status>
+      </device>
+    </AddDevice>
+  </soap:Body>
+</soap:Envelope>
+```
+
+Respons sukses:
+
+```xml
+<AddDeviceResponse xmlns="http://tempuri.org/">
+  <AddDeviceResult id="ID-UNIK" type="tipe-device">
+    <name>Nama Device</name>
+    <protocol>MQTT</protocol>
+    <status>active</status>
+  </AddDeviceResult>
+</AddDeviceResponse>
+```
+
+Jika `id` sudah ada (duplikat) atau ada field kosong, method mengembalikan `null`:
+
+```xml
+<AddDeviceResponse xmlns="http://tempuri.org/" />
+```
+
+Contoh pengujian dari PowerShell (disarankan, karena `curl.exe` di PowerShell 5.1 dapat membuang tanda kutip pada header `SOAPAction` sehingga server membalas `400 Bad Request`):
+
+```powershell
+[System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+
+# Ganti nilai berikut sesuai kebutuhan (id harus unik)
+$id       = "ID-UNIK"
+$type     = "tipe-device"
+$name     = "Nama Device"
+$protocol = "MQTT"
+$status   = "active"
+
+$body = @"
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <AddDevice xmlns="http://tempuri.org/">
+      <device id="$id" type="$type">
+        <name>$name</name>
+        <protocol>$protocol</protocol>
+        <status>$status</status>
+      </device>
+    </AddDevice>
+  </soap:Body>
+</soap:Envelope>
+"@
+
+Invoke-WebRequest -Uri "https://localhost:44356/SimpleServiceASMX.asmx" `
+  -Method Post -ContentType "text/xml; charset=utf-8" `
+  -Headers @{ SOAPAction = '"http://tempuri.org/AddDevice"' } `
+  -Body $body -UseBasicParsing | Select-Object -ExpandProperty Content
+```
+
+> Catatan: atribut XML (`id`, `type`) dan elemen XML (`name`, `protocol`, `status`) diatur lewat anotasi `[XmlAttribute]` dan `[XmlElement]` pada model `Devices`. Pastikan `id` dan `type` dikirim sebagai **atribut** pada elemen `<device>`, bukan elemen terpisah.
 
 ## Alur Workflow
 
@@ -164,7 +274,7 @@ Services/DeviceService.cs
         │  memanggil repository
         ▼
 Repositories/DeviceRepository.cs
-  → akses data (List<Devices> in-memory)
+  → akses data PostgreSQL via Npgsql (ADO.NET)
         │  mengembalikan model
         ▼
 Model/Devices.cs
@@ -177,24 +287,29 @@ Response diserialisasi menjadi XML/SOAP ke client
 
 1. **Endpoint (`SimpleServiceASMX.asmx` + `.asmx.cs`)**
    - File `.asmx` berisi direktif yang menghubungkan ke class `SimpleServiceASMX.DeviceServiceEndpoint`.
-   - Class tersebut mewarisi `System.Web.Services.WebService` dan menandai method publik dengan `[WebMethod]` agar diekspos sebagai operasi SOAP.
+   - Class tersebut mewarisi `System.Web.Services.WebService` dan menandai method publik dengan `[WebMethod]` agar diekspos sebagai operasi SOAP (`GetDevices`, `GetDeviceById`, `AddDevice`).
    - Endpoint mendelegasikan pekerjaan ke `DeviceService`.
 
 2. **Service (`Services/DeviceService.cs`)**
    - Jembatan antara endpoint dan repository.
    - `GetAllDevices()` meneruskan permintaan ke repository.
    - `GetDeviceById(id)` melakukan validasi `string.IsNullOrWhiteSpace(id)` sebelum memanggil repository.
+   - `AddDevices(device)` memvalidasi semua field wajib (`Id`, `Type`, `Name`, `Protocol`, `Status`) tidak kosong, melakukan `Trim()`, lalu memanggil repository. Mengembalikan `null` jika validasi gagal.
 
 3. **Repository (`Repositories/DeviceRepository.cs`)**
-   - Menyimpan data dummy statis `devices`.
-   - `GetAll()` mengembalikan salinan list (`ToList()`).
-   - `GetById(id)` mencari dengan `FirstOrDefault`.
+   - Membaca connection string `DeviceDb` dari `Web.config` (`ConfigurationManager.ConnectionStrings`).
+   - Menggunakan `NpgsqlConnection` + `NpgsqlCommand` dengan query terparameterisasi (`@id`, `@type`, `@name`, `@protocol`, `@status`).
+   - `GetAll()` → `SELECT ... FROM devices ORDER BY id`.
+   - `GetById(id)` → `SELECT ... FROM devices WHERE id = @id`.
+   - `Add(device)` → `INSERT INTO devices ...`; jika terjadi pelanggaran primary key (`PostgresException` dengan `SqlState = "23505"`), mengembalikan `null`.
 
 4. **Model (`Model/Devices.cs`)**
    - POCO `Devices` dengan properti `Id`, `Type`, `Name`, `Protocol`, `Status`.
    - Anotasi `XmlAttribute` / `XmlElement` menentukan bentuk XML hasil serialisasi.
 
-### 3. Data dummy
+### 3. Data awal (seed)
+
+Disisipkan oleh `SimpleServiceASMX/db/init.sql`:
 
 | Id | Type | Name | Protocol | Status |
 |----|------|------|----------|--------|
@@ -208,19 +323,22 @@ SimpleServiceASMX/
 ├── SimpleServiceASMX.sln
 ├── README.md
 ├── packages/
-│   └── Microsoft.CodeDom.Providers.DotNetCompilerPlatform.2.0.1/
+│   ├── Microsoft.CodeDom.Providers.DotNetCompilerPlatform.2.0.1/
+│   └── Npgsql.4.1.12/ + dependensi
 └── SimpleServiceASMX/
     ├── SimpleServiceASMX.asmx            # Entry point ASMX (direktif + class endpoint)
     ├── SimpleServiceASMX.asmx.cs         # Class DeviceServiceEndpoint & WebMethod
-    ├── Web.config                        # Konfigurasi aplikasi & compiler
+    ├── Web.config                        # Konfigurasi aplikasi, connection string DeviceDb, binding redirect
     ├── SimpleServiceASMX.csproj          # Konfigurasi proyek (target .NET 4.7.2, IIS Express)
     ├── packages.config                   # Daftar dependensi NuGet
+    ├── db/
+    │   └── init.sql                      # DDL tabel devices + seed data awal
     ├── Model/
     │   └── Devices.cs                    # Model/POCO + anotasi XML
     ├── Repositories/
-    │   └── DeviceRepository.cs           # Akses data in-memory
+    │   └── DeviceRepository.cs           # Akses data PostgreSQL via Npgsql
     ├── Services/
-    │   └── DeviceService.cs              # Logika bisnis / orkestrasi
+    │   └── DeviceService.cs              # Logika bisnis / validasi / orkestrasi
     ├── Properties/
     │   └── AssemblyInfo.cs               # Metadata assembly
     └── bin/                              # Hasil build
@@ -229,4 +347,6 @@ SimpleServiceASMX/
 ## Catatan
 
 - Namespace `Models` untuk class `Devices` berada di folder `Model` — keduanya sengaja dipertahankan sesuai kode yang ada.
-- WS-Security, autentikasi, dan database belum disertakan; proyek ini fokus pada contoh alur dasar ASMX.
+- Kredensial database di `Web.config` sebaiknya tidak di-commit dalam kondisi asli; gunakan placeholder atau transform konfigurasi (`Web.Debug.config` / `Web.Release.config`).
+- `AddDevice` memakai `id` dari client (bukan auto-generate); `id` duplikat ditolak dan mengembalikan `null`.
+- WS-Security dan autentikasi belum disertakan; proyek ini fokus pada contoh alur dasar ASMX dengan database PostgreSQL.

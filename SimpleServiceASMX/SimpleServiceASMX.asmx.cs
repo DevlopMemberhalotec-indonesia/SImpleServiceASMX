@@ -27,5 +27,10 @@ namespace SimpleServiceASMX
         {
             return service.GetDeviceById(id);
         }
+        [WebMethod]
+        public Devices AddDevice(Devices device)
+        {
+            return service.AddDevices(device);
+        }
     }
 }
