@@ -28,5 +28,25 @@ namespace SimpleServiceASMX.Services
 
             return repository.GetById(id);
         }
+        public Devices AddDevices(Devices device) {
+            if (device == null ||
+               string.IsNullOrWhiteSpace(device.Id) ||
+               string.IsNullOrWhiteSpace(device.Type) ||
+               string.IsNullOrWhiteSpace(device.Name) ||
+               string.IsNullOrWhiteSpace(device.Protocol) ||
+               string.IsNullOrWhiteSpace(device.Status))
+            {
+                return null;
+            }
+
+            device.Id = device.Id.Trim();
+            device.Type = device.Type.Trim();
+            device.Name = device.Name.Trim();
+            device.Protocol = device.Protocol.Trim();
+            device.Status = device.Status.Trim();
+
+            return repository.Add(device);
+        }
+
     }
 }
